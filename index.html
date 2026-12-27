@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Blackjack — Дилер Смерти</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root{
+    --gold:#c9a254; --gold-dim:#7a5c33; --red:#ff2a3c; --red-dark:#8f0f1d;
+    --panel:rgba(13,8,22,.86); --ink:#e9dcc0;
+    --cw:clamp(60px,15.5vw,98px); --cw-d:clamp(44px,11vw,66px);
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    font-family:Georgia,'Times New Roman',serif;color:var(--ink);background:#07040c;
+    overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none;
+  }
+  #bg{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 18%;z-index:0}
+  #vignette{position:fixed;inset:0;z-index:1;pointer-events:none;
+    background:radial-gradient(ellipse at 50% 42%,transparent 45%,rgba(0,0,0,.55) 100%),
+               linear-gradient(to bottom,rgba(0,0,0,.45),transparent 18%,transparent 72%,rgba(0,0,0,.6))}
+  #fx{position:fixed;inset:0;z-index:40;pointer-events:none}
+  #app{position:relative;z-index:2;display:flex;flex-direction:column;height:100dvh}
+
+  /* ---------- HUD ---------- */
+  header{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;
+    padding:calc(8px + env(safe-area-inset-top)) 10px 4px}
+  .panel{background:var(--panel);border:1px solid var(--gold-dim);border-radius:10px;
+    box-shadow:0 0 0 1px rgba(0,0,0,.6),0 4px 14px rgba(0,0,0,.5);padding:7px 12px;backdrop-filter:blur(3px)}
+  .balance-label{font-size:11px;letter-spacing:.18em;color:var(--gold)}
+  .balance-value{font-size:24px;font-weight:bold;color:#f4c95d;text-shadow:0 0 8px rgba(244,180,60,.45);line-height:1.1}
+  .hud-stats{display:flex;gap:10px;margin-top:2px;font-size:12px;color:#cdbd97}
+  .hud-right{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+  #moonChip{font-size:12px;letter-spacing:.06em;color:#cdbd97;border-radius:999px;padding:7px 12px}
+  #moonChip.now{color:#ffd9d9;border-color:var(--red);background:rgba(90,8,18,.85);
+    box-shadow:0 0 14px rgba(255,42,60,.55);animation:pulseGlow 1.4s infinite}
+  @keyframes pulseGlow{0%,100%{box-shadow:0 0 8px rgba(255,42,60,.4)}50%{box-shadow:0 0 20px rgba(255,42,60,.8)}}
+  .icon-btns{display:flex;gap:6px}
+  .icon-btn{width:40px;height:40px;border-radius:10px;border:1px solid var(--gold-dim);background:var(--panel);
+    color:var(--ink);font-size:18px;cursor:pointer}
+
+  /* ---------- Table ---------- */
+  main{flex:1;position:relative;min-height:0}
+  #tableText{position:absolute;left:0;right:0;top:34%;text-align:center;pointer-events:none;opacity:.9}
+  #tableText .t1{font-size:clamp(20px,5.2vw,34px);letter-spacing:.28em;color:#d8b97a;
+    text-shadow:0 2px 0 #000,0 0 18px rgba(216,185,122,.35)}
+  #tableText .t2{font-size:clamp(9px,2.4vw,12px);letter-spacing:.32em;color:#a98d5f;margin-top:2px}
+  body.blood-time #tableText .t1{color:#ff5a68;text-shadow:0 2px 0 #000,0 0 22px rgba(255,42,60,.7)}
+
+  .zone-label{font-size:12px;letter-spacing:.3em;color:var(--gold);text-shadow:0 1px 2px #000}
+  #dealerZone{position:absolute;top:2px;right:10px;text-align:left}
+  #dealerZone .zone-box{padding:8px 10px 6px}
+  #playerZone{position:absolute;left:0;right:0;bottom:6px;text-align:center}
+  .score{display:inline-block;font-size:clamp(26px,6vw,40px);font-weight:bold;color:var(--red);
+    text-shadow:0 0 12px rgba(255,42,60,.65),0 2px 0 #000;vertical-align:middle;margin-left:10px;min-width:1.4em}
+  .score.hidden-score{color:#8d99ae;text-shadow:none}
+  .score.bust{animation:shake .4s}
+  @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+
+  .cards{display:flex;justify-content:center;align-items:center;min-height:calc(var(--cw)*1.42);padding:6px 0 2px}
+  .cards.small{--cw:var(--cw-d);min-height:calc(var(--cw-d)*1.42)}
+  .card-wrap{width:var(--cw);aspect-ratio:5/7;perspective:700px;flex:0 0 auto}
+  .card-wrap + .card-wrap{margin-left:calc(var(--cw) * -0.34)}
+  .card3d{position:relative;width:100%;height:100%;transform-style:preserve-3d;transition:transform .55s ease}
+  .card3d.is-back{transform:rotateY(180deg)}
+  .face{position:absolute;inset:0;border-radius:9%/7%;overflow:hidden;backface-visibility:hidden;-webkit-backface-visibility:hidden;
+    box-shadow:0 5px 14px rgba(0,0,0,.65)}
+  .face.front{background:linear-gradient(160deg,#f0e4c8,#d9c8a3 60%,#c9b183);border:1px solid #8a7648;color:#1c1626}
+  .face.front::after{content:"";position:absolute;inset:5%;border:1px solid rgba(90,70,35,.45);border-radius:6%/5%;pointer-events:none}
+  .face.back{transform:rotateY(180deg);background:url('/art/card-back.png') center/cover no-repeat #17102e;border:1px solid #5a1220}
+  .face.red{color:#b80f28}
+  .corner{position:absolute;font-weight:bold;font-size:calc(var(--cw)*.21);line-height:1;text-align:center}
+  .corner.tl{top:4%;left:6%}
+  .corner.br{bottom:4%;right:6%;transform:rotate(180deg)}
+  .center-suit{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    font-size:calc(var(--cw)*.52);line-height:.95}
+  .center-suit .face-rank{font-size:calc(var(--cw)*.5);font-weight:bold}
+  .center-suit .crown{font-size:calc(var(--cw)*.26);margin-bottom:-.1em}
+  .gold-badge{position:absolute;top:3%;right:4%;font-size:calc(var(--cw)*.16);background:linear-gradient(180deg,#ffe9a3,#d4a017);
+    color:#4a3200;border-radius:999px;padding:.1em .45em;font-weight:bold;box-shadow:0 0 10px rgba(255,205,60,.8);z-index:2}
+  .gold-card .face.front{border:2px solid #e8bc3a;animation:goldPulse 1.6s infinite}
+  @keyframes goldPulse{0%,100%{box-shadow:0 5px 14px rgba(0,0,0,.65),0 0 6px rgba(255,205,60,.5)}
+    50%{box-shadow:0 5px 14px rgba(0,0,0,.65),0 0 18px rgba(255,205,60,.95)}}
+  .deal-anim{animation:dealIn .45s cubic-bezier(.2,.8,.4,1) both}
+  @keyframes dealIn{from{opacity:0;transform:translate(46px,-130px) rotate(10deg) scale(.65)}to{opacity:1;transform:none}}
+  .flip-anim{animation:flipIn .55s ease both}
+  @keyframes flipIn{from{transform:rotateY(-95deg) scale(.92);opacity:.4}to{transform:none;opacity:1}}
+
+  /* ---------- Controls ---------- */
+  footer{padding:8px 12px calc(10px + env(safe-area-inset-bottom));
+    background:linear-gradient(to top,rgba(4,2,8,.94) 78%,transparent)}
+  .controls{display:none;gap:10px;justify-content:center;align-items:stretch;max-width:560px;margin:0 auto}
+  .controls.active{display:flex}
+  .btn{flex:1;min-height:56px;border-radius:12px;border:1px solid var(--gold-dim);cursor:pointer;
+    background:linear-gradient(180deg,#241633,#0e0819);color:var(--ink);
+    font-family:inherit;font-size:18px;letter-spacing:.08em;font-weight:bold;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 4px 10px rgba(0,0,0,.5);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:6px 4px}
+  .btn small{font-size:10px;letter-spacing:.22em;color:var(--gold);font-weight:normal}
+  .btn:active{transform:scale(.97)}
+  .btn:disabled{opacity:.38;pointer-events:none}
+  .btn.primary{background:linear-gradient(180deg,#a31326,#5c0813);border-color:#e0455a;color:#ffe3e3;
+    box-shadow:0 0 16px rgba(255,42,60,.35),inset 0 1px 0 rgba(255,255,255,.15)}
+  .btn.gold{background:linear-gradient(180deg,#6b4d15,#3a2a08);border-color:var(--gold);color:#ffe9a3}
+
+  #betControls{flex-direction:column;gap:8px}
+  .stake-row{display:flex;align-items:center;justify-content:center;gap:14px}
+  .step-btn{width:52px;height:52px;border-radius:12px;font-size:24px;flex:0 0 auto}
+  .stake-box{text-align:center;min-width:150px}
+  .stake-box .sl{font-size:11px;letter-spacing:.3em;color:var(--gold)}
+  .stake-box .sv{font-size:28px;font-weight:bold;color:#f4c95d}
+  .chips{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+  .chip{width:44px;height:44px;border-radius:50%;border:3px dashed rgba(255,255,255,.75);cursor:pointer;
+    font-family:inherit;font-weight:bold;font-size:13px;color:#fff;box-shadow:0 3px 8px rgba(0,0,0,.6)}
+  .chip:active{transform:scale(.93)}
+  .chip.sel{outline:2px solid var(--gold);outline-offset:2px;filter:brightness(1.25)}
+  .chip.c10{background:#2e5aa8}.chip.c25{background:#1d7a4f}.chip.c50{background:#a83232}
+  .chip.c100{background:#241a30}.chip.c250{background:#6d28a8}.chip.c500{background:#b8860b}.chip.c1000{background:#0f766e}
+  #moonToggle{display:none;align-items:center;gap:10px;border:1px solid var(--red-dark);border-radius:12px;
+    background:rgba(60,6,14,.85);padding:10px 14px;cursor:pointer;text-align:left}
+  #moonToggle.show{display:flex}
+  #moonToggle .mt-ico{font-size:26px}
+  #moonToggle .mt-t{font-weight:bold;color:#ffb9c0;font-size:15px}
+  #moonToggle .mt-s{font-size:12px;color:#e8a7ad}
+  #moonToggle .mt-switch{margin-left:auto;width:52px;height:28px;border-radius:999px;background:#3a0d16;
+    border:1px solid #7a2432;position:relative;flex:0 0 auto;transition:background .2s}
+  #moonToggle .mt-switch::after{content:"";position:absolute;top:2px;left:2px;width:22px;height:22px;border-radius:50%;
+    background:#cbb98d;transition:left .2s}
+  #moonToggle.on .mt-switch{background:var(--red)}
+  #moonToggle.on .mt-switch::after{left:26px;background:#fff}
+  #moonToggle.on{box-shadow:0 0 16px rgba(255,42,60,.5)}
+  .hint{text-align:center;font-size:12px;color:#b39b6d;min-height:15px}
+
+  /* ---------- Result banner ---------- */
+  #resultBanner{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);z-index:30;
+    text-align:center;padding:18px 34px 14px;border-radius:14px;display:none;min-width:min(84vw,420px);
+    background:linear-gradient(180deg,rgba(46,6,12,.92),rgba(16,4,10,.94));border:1px solid #8f2436;
+    box-shadow:0 0 40px rgba(255,42,60,.35),0 10px 30px rgba(0,0,0,.7)}
+  #resultBanner.show{display:block;animation:bannerPop .35s cubic-bezier(.2,1.4,.4,1) both}
+  @keyframes bannerPop{from{opacity:0;transform:translate(-50%,-50%) scale(.8)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+  #resultTitle{font-size:clamp(30px,8vw,46px);color:#ff4657;text-shadow:0 0 16px rgba(255,42,60,.65),0 2px 0 #000;letter-spacing:.04em}
+  #resultBanner.lose #resultTitle{color:#9aa3b5;text-shadow:0 2px 0 #000}
+  #resultBanner.gold-win #resultTitle{color:#ffd75e;text-shadow:0 0 18px rgba(255,200,60,.7),0 2px 0 #000}
+  #resultProfit{font-size:20px;color:#f4c95d;margin-top:2px}
+  #resultBreakdown{margin-top:8px;font-size:13px;color:#d9c9a3;line-height:1.5}
+  #resultBanner .btn{margin-top:12px;width:100%;flex:none}
+
+  /* ---------- Modal / toast ---------- */
+  #rulesModal{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;
+    background:rgba(0,0,0,.72);padding:16px}
+  #rulesModal.show{display:flex}
+  .rules-card{max-width:480px;width:100%;max-height:86dvh;overflow:auto;background:#120a1d;border:1px solid var(--gold-dim);
+    border-radius:14px;padding:20px 22px;line-height:1.55;font-size:14px}
+  .rules-card h2{color:var(--gold);letter-spacing:.14em;margin-bottom:10px;font-size:19px;text-align:center}
+  .rules-card h3{color:#ff8f9a;margin:14px 0 4px;font-size:15px}
+  .rules-card li{margin-left:18px}
+  #toast{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translate(-50%,-80px);z-index:60;
+    background:#2a0d14;border:1px solid var(--red);color:#ffd9de;padding:10px 18px;border-radius:10px;
+    font-size:14px;transition:transform .3s;max-width:92vw;text-align:center}
+  #toast.show{transform:translate(-50%,0)}
+  #loading{position:fixed;inset:0;z-index:45;display:none;align-items:center;justify-content:center;
+    background:rgba(0,0,0,.35);font-size:34px}
+  #loading.show{display:flex}
+  @media (max-width:420px){
+    .balance-value{font-size:19px}
+    .hud-stats{font-size:11px;gap:6px}
+    #dealerZone{top:0;right:6px}
+    .btn{font-size:15px;min-height:52px}
+  }
+</style>
+</head>
+<body>
+<img id="bg" src="/art/background.png" alt="" aria-hidden="true">
+<div id="vignette"></div>
+<canvas id="fx"></canvas>
+
+<div id="app">
+  <header>
+    <div class="panel">
+      <div class="balance-label">✦ BALANCE</div>
+      <div class="balance-value" id="balanceVal">—</div>
+      <div class="hud-stats">
+        <span id="streakVal"></span><span id="roundVal"></span><span id="winsVal"></span>
+      </div>
+    </div>
+    <div class="hud-right">
+      <div class="panel" id="moonChip">🌑 Луна…</div>
+      <div class="icon-btns">
+        <button class="icon-btn" id="soundBtn" aria-label="Звук">🔊</button>
+        <button class="icon-btn" id="rulesBtn" aria-label="Правила">❓</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div id="tableText">
+      <div class="t1">BLACKJACK</div>
+      <div class="t2">BLACKJACK PAYS 3 TO 2 • DEALER STANDS ON 17</div>
+    </div>
+
+    <div id="dealerZone">
+      <div class="panel zone-box">
+        <div class="zone-label">☠ DEALER <span class="score hidden-score" id="dealerScore" style="font-size:20px;margin-left:4px"></span></div>
+        <div class="cards small" id="dealerCards"></div>
+      </div>
+    </div>
+
+    <div id="playerZone">
+      <div><span class="zone-label">✦ YOU</span><span class="score" id="playerScore"></span></div>
+      <div class="cards" id="playerCards"></div>
+    </div>
+
+    <div id="resultBanner">
+      <div id="resultTitle">You win!</div>
+      <div id="resultProfit"></div>
+      <div id="resultBreakdown"></div>
+      <button class="btn primary" id="againBtn">РАЗДАТЬ СНОВА</button>
+      <button class="btn" id="changeStakeBtn" style="margin-top:8px">ИЗМЕНИТЬ СТАВКУ</button>
+    </div>
+  </main>
+
+  <footer>
+    <!-- betting controls -->
+    <div class="controls" id="betControls">
+      <div id="moonToggle" role="switch" aria-checked="false" tabindex="0">
+        <span class="mt-ico">🌕</span>
+        <span><span class="mt-t">Кровавая луна — войти?</span><br>
+        <span class="mt-s" id="moonDesc">Ставка ×2, прибыль за победу ×2, за блэкджек ×3</span></span>
+        <span class="mt-switch"></span>
+      </div>
+      <div class="stake-row">
+        <button class="btn step-btn" id="stakeMinus" aria-label="Меньше ставка">−</button>
+        <div class="stake-box">
+          <div class="sl">✦ STAKE</div>
+          <div class="sv" id="stakeVal">100</div>
+        </div>
+        <button class="btn step-btn" id="stakePlus" aria-label="Больше ставка">+</button>
+      </div>
+      <div class="chips" id="chipsRow"></div>
+      <div class="hint" id="betHint"></div>
+      <button class="btn primary" id="dealBtn" style="min-height:60px;font-size:20px">🂡 РАЗДАТЬ</button>
+      <button class="btn gold" id="reviveBtn" style="display:none;min-height:60px;font-size:18px">✦ ВОЗРОДИТЬСЯ ИЗ ТЬМЫ +1 000</button>
+    </div>
+
+    <!-- play controls -->
+    <div class="controls" id="playControls">
+      <button class="btn primary" id="hitBtn">＋<span>HIT</span><small>ЕЩЁ</small></button>
+      <button class="btn" id="standBtn">🛡<span>STAND</span><small>ХВАТИТ</small></button>
+      <button class="btn gold" id="doubleBtn">2×<span>DOUBLE</span><small>УДВОИТЬ</small></button>
+    </div>
+    <div class="controls" id="resultControls"></div>
+  </footer>
+</div>
+
+<div id="rulesModal">
+  <div class="rules-card">
+    <h2>☠ ПРАВИЛА СТОЛА СМЕРТИ</h2>
+    <h3>База</h3>
+    <ul>
+      <li>Цель — набрать ближе к <b>21</b>, чем дилер, но не перебрать.</li>
+      <li>Блэкджек платит <b>3:2</b>. Дилер стоит на всех 17.</li>
+      <li><b>DOUBLE</b> — удвоить ставку и добрать ровно одну карту.</li>
+    </ul>
+    <h3>🌕 Кровавая луна (каждый 5-й раунд)</h3>
+    <ul>
+      <li>Перед раздачей можно <b>войти в луну</b>: ставка удваивается.</li>
+      <li>Победа платит прибыль <b>×2</b>, блэкджек — <b>×3</b>. Риск и награда — вдвое.</li>
+    </ul>
+    <h3>☠ Золотые карты</h3>
+    <ul>
+      <li>В каждой колоде спрятаны <b>2 золотые карты</b>. Выиграл руку с золотой — <b>+50%</b> к прибыли.</li>
+    </ul>
+    <h3>🔥 Серия побед</h3>
+    <ul>
+      <li>3 победы подряд → прибыль <b>×1.25</b>, 5 подряд → <b>×1.5</b>. Ничья серию не рвёт, поражение — рвёт.</li>
+    </ul>
+    <h3>Фишки</h3>
+    <ul>
+      <li>Старт — 1 250. Баланс хранится на сервере за вашим аккаунтом.</li>
+      <li>Осталось меньше 10 фишек — Смерть милостиво возродит вас ещё на 1 000.</li>
+    </ul>
+    <button class="btn gold" id="rulesClose" style="width:100%;margin-top:16px">ПОНЯТНО</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+<div id="loading">🃏</div>
+
+<script>
+"use strict";
+/* ================= Telegram / identity ================= */
+const TG = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+if (TG) { try { TG.ready(); TG.expand(); } catch(e){} }
+function haptic(kind){
+  if (!TG || !TG.HapticFeedback) return;
+  try {
+    if (kind === 'win') TG.HapticFeedback.notificationOccurred('success');
+    else if (kind === 'lose') TG.HapticFeedback.notificationOccurred('error');
+    else TG.HapticFeedback.impactOccurred(kind === 'heavy' ? 'heavy' : 'light');
+  } catch(e){}
+}
+const tgUser = TG && TG.initDataUnsafe && TG.initDataUnsafe.user;
+let userId = tgUser && tgUser.id ? 'tg_' + tgUser.id : localStorage.getItem('bj_user_id');
+if (!userId) {
+  userId = 'web_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  localStorage.setItem('bj_user_id', userId);
+}
+const initData = TG && TG.initData ? TG.initData : '';
+
+/* ================= Sound (WebAudio blips, no files) ================= */
+let audioCtx = null, muted = localStorage.getItem('bj_muted') === '1';
+function beep(freq, dur, type, delay, vol){
+  if (muted) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const t = audioCtx.currentTime + (delay || 0);
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = type || 'triangle'; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol || .12, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+    o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + dur);
+  } catch(e){}
+}
+const sfx = {
+  deal(){ beep(340,.07,'square',0,.06); beep(520,.09,'square',.07,.05); },
+  flip(){ beep(620,.1,'triangle',0,.1); },
+  hit(){ beep(440,.08,'triangle',0,.1); },
+  win(){ [523,659,784,1046].forEach((f,i)=>beep(f,.18,'triangle',i*.09,.12)); },
+  gold(){ [784,988,1175,1568].forEach((f,i)=>beep(f,.15,'sine',i*.07,.13)); },
+  lose(){ beep(196,.25,'sawtooth',0,.07); beep(147,.35,'sawtooth',.12,.06); },
+  moon(){ beep(110,.5,'sine',0,.2); beep(165,.6,'sine',.15,.15); }
+};
+const soundBtn = document.getElementById('soundBtn');
+soundBtn.textContent = muted ? '🔇' : '🔊';
+soundBtn.onclick = () => { muted = !muted; localStorage.setItem('bj_muted', muted?'1':'0');
+  soundBtn.textContent = muted ? '🔇' : '🔊'; if(!muted) sfx.deal(); };
+document.addEventListener('pointerdown', () => { if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); }, {passive:true});
+
+/* ================= Particles ================= */
+const cv = document.getElementById('fx'), ctx = cv.getContext('2d');
+let particles = [];
+function sizeCanvas(){ cv.width = innerWidth; cv.height = innerHeight; }
+addEventListener('resize', sizeCanvas); sizeCanvas();
+function burst(x, y, n, colors){
+  for (let i=0;i<n;i++){
+    const a = Math.random()*Math.PI*2, sp = 1+Math.random()*4.5;
+    particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-1.2,life:1,
+      decay:.008+Math.random()*.015,size:1+Math.random()*3,
+      color:colors[(Math.random()*colors.length)|0]});
+  }
+}
+function emberLoop(){
+  if (Math.random() < .25 && particles.length < 140)
+    particles.push({x:Math.random()*cv.width,y:cv.height+4,vx:(Math.random()-.5)*.4,vy:-.4-Math.random()*.8,
+      life:.7,decay:.0015,size:1+Math.random()*1.8,color:Math.random()<.3?'255,190,90':'255,90,80',ambient:true});
+  ctx.clearRect(0,0,cv.width,cv.height);
+  particles = particles.filter(p=>p.life>0);
+  for (const p of particles){
+    p.x+=p.vx; p.y+=p.vy; if(!p.ambient) p.vy+=.06; p.life-=p.decay;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,7);
+    ctx.fillStyle = p.color.startsWith('#') ? p.color : `rgba(${p.color},${Math.max(0,p.life)})`;
+    if (!p.color.startsWith('#')) ctx.fillStyle = `rgba(${p.color},${Math.max(0,p.life)})`;
+    else { ctx.globalAlpha = Math.max(0,p.life); }
+    ctx.fill(); ctx.globalAlpha = 1;
+  }
+  requestAnimationFrame(emberLoop);
+}
+emberLoop();
+
+/* ================= API ================= */
+const $ = id => document.getElementById(id);
+const els = { balance:$('balanceVal'), streak:$('streakVal'), round:$('roundVal'), wins:$('winsVal'),
+  moon:$('moonChip'), dealerCards:$('dealerCards'), playerCards:$('playerCards'),
+  dealerScore:$('dealerScore'), playerScore:$('playerScore'),
+  betControls:$('betControls'), playControls:$('playControls'),
+  dealBtn:$('dealBtn'), reviveBtn:$('reviveBtn'), betHint:$('betHint'),
+  moonToggle:$('moonToggle'), hitBtn:$('hitBtn'), standBtn:$('standBtn'), doubleBtn:$('doubleBtn'),
+  banner:$('resultBanner'), rTitle:$('resultTitle'), rProfit:$('resultProfit'), rBreak:$('resultBreakdown') };
+
+let S = null, busy = false, lobby = false, prevPhase = null, lastRound = null;
+const seenCards = new Set();
+const STAKES = [10,25,50,100,250,500,1000];
+let stakeIdx = 3, bloodOpt = false;
+const fmt = n => Number(n).toLocaleString('en-US');
+
+let toastTimer = null;
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=>t.classList.remove('show'), 3200);
+}
+async function api(action, extra){
+  busy = true; $('loading').classList.add('show');
+  [els.dealBtn, els.hitBtn, els.standBtn, els.doubleBtn, els.reviveBtn].forEach(b=>b.disabled=true);
+  try {
+    const r = await fetch('/api/' + action, {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({userId, initData, ...(extra||{})})});
+    const data = await r.json();
+    if (!data.ok) throw new Error(data.error || 'Ошибка сервера');
+    return data;
+  } catch(e){
+    toast(e.message === 'Failed to fetch' ? 'Сервер недоступен — запустите: python3 server.py' : e.message);
+    throw e;
+  } finally {
+    busy = false; $('loading').classList.remove('show');
+    [els.dealBtn, els.hitBtn, els.standBtn, els.doubleBtn, els.reviveBtn].forEach(b=>b.disabled=false);
+  }
+}
+
+/* ================= Cards rendering ================= */
+function fmtVal(v, isDealer){
+  if (!v) return '';
+  if (v.partial) return v.total + ' + ?';
+  if (v.soft && v.total !== 21) return (v.total - 10) + '/' + v.total;
+  return '' + v.total;
+}
+function cardHTML(card, zone, idx, flipReveal){
+  if (card.hidden) {
+    const key = zone + '-hole-' + (S.round_number||0);
+    const anim = seenCards.has(key) ? '' : 'deal-anim';
+    seenCards.add(key);
+    return `<div class="card-wrap ${anim}"><div class="card3d is-back"><div class="face front"></div><div class="face back"></div></div></div>`;
+  }
+  const key = zone + '-' + card.id + '-' + idx;
+  let anim = '';
+  if (!seenCards.has(key)) { anim = flipReveal ? 'flip-anim' : 'deal-anim'; seenCards.add(key); }
+  const red = (card.suit === '♥' || card.suit === '♦');
+  const isFace = ['J','Q','K'].includes(card.rank);
+  const center = isFace
+    ? `<div class="center-suit"><span class="crown">${card.rank==='K'?'👑':card.rank==='Q'?'♛':'⚔'}</span><span class="face-rank">${card.rank}</span><span style="font-size:calc(var(--cw)*.3)">${card.suit}</span></div>`
+    : `<div class="center-suit">${card.suit}</div>`;
+  return `<div class="card-wrap ${card.gold?'gold-card':''} ${anim}" style="z-index:${idx+1}">
+    <div class="card3d"><div class="face front ${red?'red':''}">
+      ${card.gold ? '<span class="gold-badge">☠ GOLD</span>' : ''}
+      <span class="corner tl">${card.rank}<br>${card.suit}</span>
+      ${center}
+      <span class="corner br">${card.rank}<br>${card.suit}</span>
+    </div><div class="face back"></div></div></div>`;
+}
+function renderCards(){
+  const revealFlip = prevPhase === 'player_turn' && S.phase === 'finished';
+  els.playerCards.innerHTML = S.player.map((c,i)=>cardHTML(c,'p',i,false)).join('');
+  els.dealerCards.innerHTML = S.dealer.map((c,i)=>cardHTML(c,'d',i,revealFlip && i===1)).join('');
+  const pv = S.player_value, dv = S.dealer_value;
+  els.playerScore.textContent = pv ? fmtVal(pv) : '';
+  els.playerScore.className = 'score' + (pv && pv.total>21 ? ' bust' : '');
+  els.dealerScore.textContent = dv ? fmtVal(dv,true) : '';
+  els.dealerScore.className = 'score' + (dv && dv.partial ? ' hidden-score' : '');
+  els.dealerScore.style.fontSize = '20px'; els.dealerScore.style.marginLeft = '4px';
+}
+
+/* ================= Main render ================= */
+function effectiveStake(){
+  const st = STAKES[stakeIdx];
+  return (bloodOpt && S && S.blood_moon_next) ? st*2 : st;
+}
+function render(){
+  if (!S) return;
+  if (S.round_number !== lastRound && S.phase !== 'player_turn') { /* keep animations per hand */ }
+  if ((S.round_number||0) !== lastRound) { seenCards.clear(); lastRound = S.round_number||0; }
+
+  els.balance.textContent = '🪙 ' + fmt(S.balance);
+  els.streak.textContent = S.streak >= 2 ? `🔥 ${S.streak}` : '';
+  els.round.textContent = 'Раунд ' + (S.round_number || S.next_round);
+  els.wins.textContent = `🏆 ${S.wins}/${S.hands_played}`;
+
+  document.body.classList.toggle('blood-time', !!(S.blood_moon || (S.blood_moon_next && bloodOpt)));
+  if (S.phase === 'player_turn' && S.blood_moon) els.moon.textContent = '🌕 КРОВАВАЯ ЛУНА';
+  else if (S.blood_moon_next) els.moon.textContent = '🌕 Луна в след. раунде!';
+  else els.moon.textContent = `🌑 Луна через ${S.rounds_to_moon} р.`;
+  els.moon.classList.toggle('now', !!S.blood_moon_next || !!S.blood_moon);
+
+  renderCards();
+
+  const playing = S.phase === 'player_turn';
+  const finished = S.phase === 'finished' && S.last_result && !lobby;
+  els.playControls.classList.toggle('active', playing);
+  els.betControls.classList.toggle('active', !playing && !finished);
+  els.banner.classList.toggle('show', finished);
+
+  if (playing) {
+    els.doubleBtn.disabled = !S.can_double || S.balance < S.effective_stake;
+    els.doubleBtn.innerHTML = `2×<span>DOUBLE</span><small>${S.can_double ? fmt(S.effective_stake) : '—'}</small>`;
+  }
+  if (finished) showResult(S.last_result);
+  if (!playing && !finished) renderBet();
+  prevPhase = S.phase;
+}
+function renderBet(){
+  const st = STAKES[stakeIdx], eff = effectiveStake();
+  $('stakeVal').textContent = fmt(st);
+  document.querySelectorAll('.chip').forEach(ch => ch.classList.toggle('sel', +ch.dataset.v === st));
+  const moon = !!S.blood_moon_next;
+  els.moonToggle.classList.toggle('show', moon);
+  els.moonToggle.classList.toggle('on', bloodOpt && moon);
+  els.moonToggle.setAttribute('aria-checked', bloodOpt && moon ? 'true' : 'false');
+  $('moonDesc').textContent = moon
+    ? `След. раунд: ставка ${fmt(st)} → ${fmt(st*2)} · прибыль ×2, блэкджек ×3`
+    : 'Ставка ×2, прибыль ×2 (блэкджек ×3)';
+  const broke = S.balance < 10;
+  els.dealBtn.style.display = broke ? 'none' : 'flex';
+  els.reviveBtn.style.display = broke ? 'flex' : 'none';
+  els.dealBtn.textContent = `🂡 РАЗДАТЬ · ${fmt(eff)}`;
+  els.dealBtn.disabled = S.balance < eff;
+  els.betHint.textContent = broke ? 'Фишки закончились… Смерть даёт ещё шанс.'
+    : S.balance < eff ? `Не хватает фишек: нужно ${fmt(eff)}, у вас ${fmt(S.balance)}`
+    : moon ? (bloodOpt ? '🌕 Луна горит: вы рискуете двойной ставкой.' : 'Луна рядом: можно рискнуть ×2 или сыграть спокойно.')
+    : '';
+}
+const TITLES = {
+  player_blackjack:['BLACKJACK! 👑','gold-win'], win:['You win!','gold-win'],
+  dealer_bust:['You win!','gold-win'], push:['Ничья',''],
+  lose:['Дилер выиграл','lose'], dealer_blackjack:['Блэкджек дилера','lose'],
+  player_bust:['Перебор!','lose']
+};
+function showResult(r){
+  const [title, cls] = TITLES[r.title_key] || ['?',''];
+  els.rTitle.textContent = title;
+  els.banner.className = (cls ? cls + ' ' : '') + 'show';
+  els.rProfit.textContent = r.profit > 0 ? `+${fmt(r.profit)} 🪙` : (r.profit < 0 ? `−${fmt(-r.profit)} 🪙` : '—');
+  els.rProfit.style.color = r.profit > 0 ? '#f4c95d' : '#9aa3b5';
+  els.rBreak.innerHTML = r.breakdown.map(b=>`<div>${b}</div>`).join('');
+  const goldWin = r.gold_bonus > 0;
+  if (r.profit > 0) {
+    haptic('win'); if (goldWin) sfx.gold(); else sfx.win();
+    burst(innerWidth/2, innerHeight*0.38, goldWin ? 130 : 70,
+          goldWin ? ['#ffd75e','#fff3c4','#ff8f3c'] : ['#ff5a68','#ffd75e','#ffffff']);
+  } else if (r.profit < 0) { haptic('lose'); sfx.lose(); }
+}
+
+/* ================= Actions ================= */
+async function refresh(){ S = await api('state'); render(); }
+async function doDeal(){
+  if (busy) return;
+  lobby = false;
+  try {
+    S = await api('deal', {stake: STAKES[stakeIdx], bloodMoon: bloodOpt});
+    haptic('heavy'); (S.blood_moon ? sfx.moon : sfx.deal)();
+    if (S.phase === 'finished') sfx.flip();
+    render();
+  } catch(e){ /* toasted already */ }
+}
+async function doHit(){ if(busy) return; try { S = await api('hit'); sfx.hit(); haptic('light'); render(); } catch(e){} }
+async function doStand(){ if(busy) return; try { S = await api('stand'); sfx.flip(); haptic('light'); render(); } catch(e){} }
+async function doDouble(){ if(busy) return; try { S = await api('double'); sfx.hit(); haptic('heavy'); render(); } catch(e){} }
+async function doRevive(){ if(busy) return; try { S = await api('revive'); toast('✦ +1 000 из тьмы'); render(); } catch(e){} }
+
+els.dealBtn.onclick = doDeal;
+$('againBtn').onclick = doDeal;
+$('changeStakeBtn').onclick = () => { lobby = true; bloodOpt = false; render(); };
+els.hitBtn.onclick = doHit;
+els.standBtn.onclick = doStand;
+els.doubleBtn.onclick = doDouble;
+els.reviveBtn.onclick = doRevive;
+$('stakeMinus').onclick = () => { stakeIdx = Math.max(0, stakeIdx-1); sfx.hit(); renderBet(); };
+$('stakePlus').onclick = () => { stakeIdx = Math.min(STAKES.length-1, stakeIdx+1); sfx.hit(); renderBet(); };
+els.moonToggle.onclick = () => { bloodOpt = !bloodOpt; haptic('light'); if (bloodOpt) sfx.moon(); renderBet(); };
+$('rulesBtn').onclick = () => $('rulesModal').classList.add('show');
+$('rulesClose').onclick = () => $('rulesModal').classList.remove('show');
+$('rulesModal').addEventListener('click', e => { if (e.target.id === 'rulesModal') e.target.classList.remove('show'); });
+
+const chipsRow = $('chipsRow');
+STAKES.forEach(v => {
+  const b = document.createElement('button');
+  b.className = 'chip c' + v; b.dataset.v = v; b.textContent = v >= 1000 ? '1K' : v;
+  b.setAttribute('aria-label', 'Ставка ' + v);
+  b.onclick = () => { stakeIdx = STAKES.indexOf(v); sfx.hit(); renderBet(); };
+  chipsRow.appendChild(b);
+});
+
+refresh().catch(()=>{ els.balance.textContent = '🪙 —'; });
+</script>
+</body>
+</html>
